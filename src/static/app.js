@@ -4,6 +4,21 @@ document.addEventListener("DOMContentLoaded", () => {
   const signupForm = document.getElementById("signup-form");
   const messageDiv = document.getElementById("message");
 
+  function showActivityMessage(activityName, text, type) {
+    const activityCard = Array.from(activitiesList.querySelectorAll(".activity-card"))
+      .find((card) => card.dataset.activityName === activityName);
+    if (!activityCard) return;
+
+    const feedback = activityCard.querySelector(".activity-message");
+    feedback.textContent = text;
+    feedback.className = `activity-message ${type}`;
+    feedback.classList.remove("hidden");
+
+    setTimeout(() => {
+      feedback.classList.add("hidden");
+    }, 5000);
+  }
+
   // Function to fetch activities from API
   async function fetchActivities() {
     try {
@@ -12,22 +27,54 @@ document.addEventListener("DOMContentLoaded", () => {
 
       // Clear loading message
       activitiesList.innerHTML = "";
+      activitySelect.innerHTML = '<option value="">-- Select an activity --</option>';
 
       // Populate activities list
       Object.entries(activities).forEach(([name, details]) => {
         const activityCard = document.createElement("div");
         activityCard.className = "activity-card";
+        activityCard.dataset.activityName = name;
 
         const spotsLeft = details.max_participants - details.participants.length;
+        const participantList = details.participants.length
+          ? details.participants.map((email) => `
+              <li class="participant-item">
+                <span class="participant-email"></span>
+                <button
+                  type="button"
+                  class="participant-delete"
+                  title="Unregister participant"
+                >🗑️</button>
+              </li>
+            `).join("")
+          : `<li class="no-participants">No participants yet</li>`;
 
         activityCard.innerHTML = `
           <h4>${name}</h4>
           <p>${details.description}</p>
           <p><strong>Schedule:</strong> ${details.schedule}</p>
           <p><strong>Availability:</strong> ${spotsLeft} spots left</p>
+          <div class="participants-section">
+            <p><strong>Participants:</strong></p>
+            <ul class="participants-list">
+              ${participantList}
+            </ul>
+          </div>
+          <div class="activity-message hidden"></div>
         `;
 
         activitiesList.appendChild(activityCard);
+
+        const participantItems = activityCard.querySelectorAll(".participant-item");
+        participantItems.forEach((item, index) => {
+          const email = details.participants[index];
+          const emailSpan = item.querySelector(".participant-email");
+          const deleteButton = item.querySelector(".participant-delete");
+          emailSpan.textContent = email;
+          deleteButton.dataset.email = email;
+          deleteButton.dataset.activity = name;
+          deleteButton.setAttribute("aria-label", `Unregister ${email}`);
+        });
 
         // Add option to select dropdown
         const option = document.createElement("option");
@@ -40,6 +87,37 @@ document.addEventListener("DOMContentLoaded", () => {
       console.error("Error fetching activities:", error);
     }
   }
+
+  // Handle participant removal
+  activitiesList.addEventListener("click", async (event) => {
+    const deleteButton = event.target.closest(".participant-delete");
+    if (!deleteButton) return;
+
+    const email = deleteButton.dataset.email;
+    const activity = deleteButton.dataset.activity;
+
+    try {
+      const response = await fetch(
+        `/activities/${encodeURIComponent(activity)}/unregister?email=${encodeURIComponent(email)}`,
+        { method: "DELETE" }
+      );
+      const result = await response.json();
+
+      if (response.ok) {
+        await fetchActivities();
+        showActivityMessage(activity, result.message, "success");
+      } else {
+        showActivityMessage(
+          activity,
+          result.detail || "Failed to unregister participant",
+          "error"
+        );
+      }
+    } catch (error) {
+      showActivityMessage(activity, "Failed to unregister participant.", "error");
+      console.error("Error unregistering participant:", error);
+    }
+  });
 
   // Handle form submission
   signupForm.addEventListener("submit", async (event) => {
@@ -62,6 +140,7 @@ document.addEventListener("DOMContentLoaded", () => {
         messageDiv.textContent = result.message;
         messageDiv.className = "success";
         signupForm.reset();
+        await fetchActivities();
       } else {
         messageDiv.textContent = result.detail || "An error occurred";
         messageDiv.className = "error";
